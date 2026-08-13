@@ -174,3 +174,8 @@
 *.lz
 *.lzma
 *.iso
+
+# Android
+local.properties
+app/build/
+.gradle/
