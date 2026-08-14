@@ -2,7 +2,8 @@ package com.novelreader.ui.reader
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import com.novelreader.data.TapLayout
+import com.novelreader.data.TapGridAction
+import com.novelreader.data.TapGridConfig
 import com.novelreader.ui.theme.ReaderBackground
 import com.novelreader.ui.theme.brightnessOf
 import com.novelreader.ui.theme.deriveTextColor
@@ -12,43 +13,82 @@ import org.junit.Test
 
 class ReaderLogicTest {
 
+    private val defaultConfig = TapGridConfig()
+
     @Test
-    fun `third layout maps left to prev`() {
-        assertEquals(TapAction.PREV_PAGE, tapAction(TapLayout.THIRD, 50f, 300f))
-        assertEquals(TapAction.PREV_PAGE, tapAction(TapLayout.THIRD, 99f, 300f))
+    fun `default config maps left column to prev`() {
+        assertEquals(TapAction.PREV_PAGE, tapAction(defaultConfig, 10f, 10f, 300f, 600f))
+        assertEquals(TapAction.PREV_PAGE, tapAction(defaultConfig, 99f, 300f, 300f, 600f))
+        assertEquals(TapAction.PREV_PAGE, tapAction(defaultConfig, 50f, 599f, 300f, 600f))
     }
 
     @Test
-    fun `third layout maps middle to toggle`() {
-        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(TapLayout.THIRD, 100f, 300f))
-        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(TapLayout.THIRD, 199f, 300f))
+    fun `default config maps middle column to toggle`() {
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(defaultConfig, 100f, 10f, 300f, 600f))
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(defaultConfig, 199f, 10f, 300f, 600f))
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(defaultConfig, 150f, 300f, 300f, 600f))
     }
 
     @Test
-    fun `third layout maps right to next`() {
-        assertEquals(TapAction.NEXT_PAGE, tapAction(TapLayout.THIRD, 201f, 300f))
-        assertEquals(TapAction.NEXT_PAGE, tapAction(TapLayout.THIRD, 299f, 300f))
+    fun `default config maps right column to next`() {
+        assertEquals(TapAction.NEXT_PAGE, tapAction(defaultConfig, 201f, 10f, 300f, 600f))
+        assertEquals(TapAction.NEXT_PAGE, tapAction(defaultConfig, 299f, 10f, 300f, 600f))
+        assertEquals(TapAction.NEXT_PAGE, tapAction(defaultConfig, 250f, 500f, 300f, 600f))
     }
 
     @Test
-    fun `quarter layout maps edges to pages`() {
-        assertEquals(TapAction.PREV_PAGE, tapAction(TapLayout.QUARTER, 74f, 300f))
-        assertEquals(TapAction.NEXT_PAGE, tapAction(TapLayout.QUARTER, 226f, 300f))
-        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(TapLayout.QUARTER, 100f, 300f))
-        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(TapLayout.QUARTER, 200f, 300f))
+    fun `custom cell action applies only to that cell`() {
+        val config = TapGridConfig().withAction(2, 2, TapGridAction.PREV_PAGE)
+        assertEquals(TapAction.PREV_PAGE, tapAction(config, 280f, 580f, 300f, 600f))
+        assertEquals(TapAction.NEXT_PAGE, tapAction(config, 280f, 10f, 300f, 600f))
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(config, 150f, 580f, 300f, 600f))
     }
 
     @Test
-    fun `sides layout maps half to prev next`() {
-        assertEquals(TapAction.PREV_PAGE, tapAction(TapLayout.SIDES, 0f, 300f))
-        assertEquals(TapAction.PREV_PAGE, tapAction(TapLayout.SIDES, 149f, 300f))
-        assertEquals(TapAction.NEXT_PAGE, tapAction(TapLayout.SIDES, 150f, 300f))
-        assertEquals(TapAction.NEXT_PAGE, tapAction(TapLayout.SIDES, 299f, 300f))
+    fun `zero width or height falls back to toggle`() {
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(defaultConfig, 10f, 10f, 0f, 600f))
+        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(defaultConfig, 10f, 10f, 300f, 0f))
     }
 
     @Test
-    fun `zero width falls back to toggle`() {
-        assertEquals(TapAction.TOGGLE_CONTROLS, tapAction(TapLayout.THIRD, 10f, 0f))
+    fun `out of range tap clamps to edge cell`() {
+        assertEquals(TapAction.PREV_PAGE, tapAction(defaultConfig, -50f, -50f, 300f, 600f))
+        assertEquals(TapAction.NEXT_PAGE, tapAction(defaultConfig, 500f, 800f, 300f, 600f))
+    }
+
+    @Test
+    fun `tap grid config default has nine actions`() {
+        assertEquals(9, defaultConfig.actions.size)
+        assertEquals(TapGridAction.PREV_PAGE, defaultConfig.actionAt(0, 0))
+        assertEquals(TapGridAction.TOGGLE_CONTROLS, defaultConfig.actionAt(1, 1))
+        assertEquals(TapGridAction.NEXT_PAGE, defaultConfig.actionAt(2, 2))
+    }
+
+    @Test
+    fun `withAction keeps other cells unchanged`() {
+        val config = defaultConfig.withAction(0, 1, TapGridAction.NEXT_PAGE)
+        assertEquals(TapGridAction.NEXT_PAGE, config.actionAt(0, 1))
+        assertEquals(TapGridAction.PREV_PAGE, config.actionAt(0, 0))
+        assertEquals(TapGridAction.NEXT_PAGE, config.actionAt(0, 2))
+    }
+
+    @Test
+    fun `tap grid serialization round trips`() {
+        val original = TapGridConfig().withAction(2, 0, TapGridAction.TOGGLE_CONTROLS)
+        val restored = TapGridConfig.fromSerialized(original.toSerialized())
+        assertEquals(original, restored)
+    }
+
+    @Test
+    fun `invalid serialization falls back to default`() {
+        assertEquals(TapGridConfig(), TapGridConfig.fromSerialized(""))
+        assertEquals(TapGridConfig(), TapGridConfig.fromSerialized("PPPP"))
+        assertEquals(TapGridConfig(), TapGridConfig.fromSerialized("PPXMMMMMMMM"))
+    }
+
+    @Test
+    fun `default serialization is explicit`() {
+        assertEquals("PMNPMNPMN", TapGridConfig().toSerialized())
     }
 
     @Test

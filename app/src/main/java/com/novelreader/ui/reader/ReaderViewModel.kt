@@ -9,7 +9,7 @@ import com.novelreader.data.BookRepository
 import com.novelreader.data.PreferencesRepository
 import com.novelreader.data.ProgressRepository
 import com.novelreader.data.ReadingProgress
-import com.novelreader.data.TapLayout
+import com.novelreader.data.TapGridConfig
 import com.novelreader.parser.Chapter
 import com.novelreader.parser.ParserRegistry
 import com.novelreader.ui.theme.ReaderBackground
@@ -47,7 +47,7 @@ data class ReaderUiState(
     val background: ReaderBackground = ReaderBackground.BEIGE,
     val customBackgroundColor: Long = 0xFFFDF6E3,
     val customTextColor: Long = 0xFF212121,
-    val tapLayout: TapLayout = TapLayout.THIRD
+    val tapGrid: TapGridConfig = TapGridConfig()
 )
 
 class ReaderViewModel(
@@ -75,7 +75,7 @@ class ReaderViewModel(
                 background = prefs.background,
                 customBackgroundColor = prefs.customBackgroundColor,
                 customTextColor = prefs.customTextColor,
-                tapLayout = prefs.tapLayout
+                tapGrid = prefs.tapGrid
             )
             loadBook()
         }
@@ -112,7 +112,7 @@ class ReaderViewModel(
                             background = _uiState.value.background,
                             customBackgroundColor = _uiState.value.customBackgroundColor,
                             customTextColor = _uiState.value.customTextColor,
-                            tapLayout = _uiState.value.tapLayout
+                            tapGrid = _uiState.value.tapGrid
                         )
                     }
                     else -> {
@@ -132,7 +132,7 @@ class ReaderViewModel(
                             background = _uiState.value.background,
                             customBackgroundColor = _uiState.value.customBackgroundColor,
                             customTextColor = _uiState.value.customTextColor,
-                            tapLayout = _uiState.value.tapLayout
+                            tapGrid = _uiState.value.tapGrid
                         )
                     }
                 }
@@ -243,9 +243,9 @@ class ReaderViewModel(
         viewModelScope.launch { prefsRepo.setCustomColors(background, text) }
     }
 
-    fun setTapLayout(layout: TapLayout) {
-        _uiState.value = _uiState.value.copy(tapLayout = layout)
-        viewModelScope.launch { prefsRepo.setTapLayout(layout) }
+    fun setTapGrid(config: TapGridConfig) {
+        _uiState.value = _uiState.value.copy(tapGrid = config)
+        viewModelScope.launch { prefsRepo.setTapGrid(config) }
     }
 
     fun saveProgress() {

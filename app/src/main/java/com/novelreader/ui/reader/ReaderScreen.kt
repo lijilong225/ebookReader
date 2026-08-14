@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -45,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -57,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.novelreader.data.TapLayout
+import com.novelreader.data.TapGridAction
+import com.novelreader.data.TapGridConfig
 import com.novelreader.parser.Chapter
 import com.novelreader.ui.theme.PresetBackgrounds
 import com.novelreader.ui.theme.ReaderBackground
@@ -79,20 +83,14 @@ import kotlinx.coroutines.withContext
 
 enum class TapAction { PREV_PAGE, NEXT_PAGE, TOGGLE_CONTROLS }
 
-fun tapAction(layout: TapLayout, x: Float, width: Float): TapAction {
-    if (width <= 0f) return TapAction.TOGGLE_CONTROLS
-    return when (layout) {
-        TapLayout.THIRD -> when {
-            x < width / 3f -> TapAction.PREV_PAGE
-            x > width * 2f / 3f -> TapAction.NEXT_PAGE
-            else -> TapAction.TOGGLE_CONTROLS
-        }
-        TapLayout.QUARTER -> when {
-            x < width / 4f -> TapAction.PREV_PAGE
-            x > width * 3f / 4f -> TapAction.NEXT_PAGE
-            else -> TapAction.TOGGLE_CONTROLS
-        }
-        TapLayout.SIDES -> if (x < width / 2f) TapAction.PREV_PAGE else TapAction.NEXT_PAGE
+fun tapAction(config: TapGridConfig, x: Float, y: Float, width: Float, height: Float): TapAction {
+    if (width <= 0f || height <= 0f) return TapAction.TOGGLE_CONTROLS
+    val row = (y / height * 3f).toInt().coerceIn(0, 2)
+    val col = (x / width * 3f).toInt().coerceIn(0, 2)
+    return when (config.actionAt(row, col)) {
+        TapGridAction.PREV_PAGE -> TapAction.PREV_PAGE
+        TapGridAction.NEXT_PAGE -> TapAction.NEXT_PAGE
+        TapGridAction.TOGGLE_CONTROLS -> TapAction.TOGGLE_CONTROLS
     }
 }
 
@@ -230,8 +228,8 @@ private fun TextReaderContent(
         }
     }
 
-    fun handleTap(offset: Offset, width: Int) {
-        when (tapAction(uiState.tapLayout, offset.x, width.toFloat())) {
+    fun handleTap(offset: Offset, width: Int, height: Int) {
+        when (tapAction(uiState.tapGrid, offset.x, offset.y, width.toFloat(), height.toFloat())) {
             TapAction.PREV_PAGE -> goBack()
             TapAction.NEXT_PAGE -> goForward()
             TapAction.TOGGLE_CONTROLS -> viewModel.toggleControls()
@@ -302,7 +300,7 @@ private fun TextReaderContent(
                 .fillMaxSize()
                 .padding(padding)
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { offset -> handleTap(offset, size.width) })
+                        detectTapGestures(onTap = { offset -> handleTap(offset, size.width, size.height) })
                 }
         ) {
             LazyColumn(
@@ -366,11 +364,10 @@ private fun TextReaderContent(
     }
 
     if (showTapLayout) {
-        TapLayoutSheet(
-            currentLayout = uiState.tapLayout,
-            onSelect = { layout ->
-                showTapLayout = false
-                viewModel.setTapLayout(layout)
+        TapGridSheet(
+            config = uiState.tapGrid,
+            onSelect = { config ->
+                viewModel.setTapGrid(config)
             },
             onDismiss = { showTapLayout = false },
             scheme = scheme
@@ -394,8 +391,8 @@ private fun PdfReaderContent(
     var showBackground by remember { mutableStateOf(false) }
     var showTapLayout by remember { mutableStateOf(false) }
 
-    fun handleTap(offset: Offset, width: Int) {
-        when (tapAction(uiState.tapLayout, offset.x, width.toFloat())) {
+    fun handleTap(offset: Offset, width: Int, height: Int) {
+        when (tapAction(uiState.tapGrid, offset.x, offset.y, width.toFloat(), height.toFloat())) {
             TapAction.PREV_PAGE -> viewModel.prevChapter()
             TapAction.NEXT_PAGE -> viewModel.nextChapter()
             TapAction.TOGGLE_CONTROLS -> viewModel.toggleControls()
@@ -467,7 +464,7 @@ private fun PdfReaderContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = { offset -> handleTap(offset, size.width) })
+                    detectTapGestures(onTap = { offset -> handleTap(offset, size.width, size.height) })
                     }
             )
         }
@@ -504,11 +501,10 @@ private fun PdfReaderContent(
     }
 
     if (showTapLayout) {
-        TapLayoutSheet(
-            currentLayout = uiState.tapLayout,
-            onSelect = { layout ->
-                showTapLayout = false
-                viewModel.setTapLayout(layout)
+        TapGridSheet(
+            config = uiState.tapGrid,
+            onSelect = { config ->
+                viewModel.setTapGrid(config)
             },
             onDismiss = { showTapLayout = false },
             scheme = scheme
@@ -732,33 +728,127 @@ private fun BackgroundSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TapLayoutSheet(
-    currentLayout: TapLayout,
-    onSelect: (TapLayout) -> Unit,
+private fun TapGridSheet(
+    config: TapGridConfig,
+    onSelect: (TapGridConfig) -> Unit,
     onDismiss: () -> Unit,
     scheme: ReaderBackgroundScheme
 ) {
+    var selectedCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.background) {
-        Text(
-            text = "翻页触摸区域",
-            style = MaterialTheme.typography.titleMedium,
-            color = scheme.text,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-        )
-        TapLayout.entries.forEach { layout ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "翻页触摸区域",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.text,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onSelect(TapGridConfig()) }) {
+                    Text("还原默认", color = scheme.text)
+                }
+            }
             Text(
-                text = layout.label + if (layout == currentLayout) "（当前）" else "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (layout == currentLayout) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    scheme.text
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(layout) }
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                text = "点击格子，再选择该区域的点击动作",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.text.copy(alpha = 0.7f),
+                modifier = Modifier.padding(bottom = 12.dp)
             )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (row in 0..2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (col in 0..2) {
+                            val action = config.actionAt(row, col)
+                            val isSelected = selectedCell == (row to col)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                                        } else {
+                                            scheme.background.copy(alpha = 0.5f)
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            scheme.text.copy(alpha = 0.3f)
+                                        },
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedCell = row to col },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = when (action) {
+                                            TapGridAction.PREV_PAGE -> "向前"
+                                            TapGridAction.NEXT_PAGE -> "向后"
+                                            TapGridAction.TOGGLE_CONTROLS -> "菜单"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            scheme.text
+                                        }
+                                    )
+                                    Text(
+                                        text = "第 ${row + 1} 行 第 ${col + 1} 列",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.text.copy(alpha = 0.5f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            val selected = selectedCell
+            if (selected == null) {
+                Text(
+                    text = "请先点击上方格子",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.text.copy(alpha = 0.6f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TapGridAction.entries.forEach { action ->
+                        Button(
+                            onClick = {
+                                onSelect(config.withAction(selected.first, selected.second, action))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(action.label)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

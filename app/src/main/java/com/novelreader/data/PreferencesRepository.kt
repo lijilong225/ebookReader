@@ -12,14 +12,47 @@ import kotlinx.coroutines.flow.map
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-enum class TapLayout(val label: String) {
-    THIRD("三分区"),
-    QUARTER("四分区"),
-    SIDES("仅左右");
+enum class TapGridAction(val label: String, val token: Char) {
+    PREV_PAGE("向前翻页", 'P'),
+    NEXT_PAGE("向后翻页", 'N'),
+    TOGGLE_CONTROLS("显示功能设定", 'M');
 
     companion object {
-        fun fromName(name: String): TapLayout =
-            entries.firstOrNull { it.name == name } ?: THIRD
+        fun fromToken(token: Char): TapGridAction? =
+            entries.firstOrNull { it.token == token }
+    }
+}
+
+data class TapGridConfig(
+    val actions: List<TapGridAction> = defaultActions()
+) {
+    init {
+        require(actions.size == GRID_SIZE) { "TapGridConfig must have exactly $GRID_SIZE actions" }
+    }
+
+    fun actionAt(row: Int, col: Int): TapGridAction =
+        actions[row * 3 + col]
+
+    fun withAction(row: Int, col: Int, action: TapGridAction): TapGridConfig =
+        TapGridConfig(actions.toMutableList().also { it[row * 3 + col] = action })
+
+    fun toSerialized(): String = actions.joinToString("") { it.token.toString() }
+
+    companion object {
+        const val GRID_SIZE = 9
+
+        fun defaultActions(): List<TapGridAction> = listOf(
+            TapGridAction.PREV_PAGE,       TapGridAction.TOGGLE_CONTROLS, TapGridAction.NEXT_PAGE,
+            TapGridAction.PREV_PAGE,       TapGridAction.TOGGLE_CONTROLS, TapGridAction.NEXT_PAGE,
+            TapGridAction.PREV_PAGE,       TapGridAction.TOGGLE_CONTROLS, TapGridAction.NEXT_PAGE
+        )
+
+        fun fromSerialized(s: String): TapGridConfig {
+            if (s.length != GRID_SIZE) return TapGridConfig()
+            val actions = s.map { TapGridAction.fromToken(it) }
+            if (actions.any { it == null }) return TapGridConfig()
+            return TapGridConfig(actions.map { it!! })
+        }
     }
 }
 
@@ -31,7 +64,7 @@ data class ReaderPreferences(
     val background: ReaderBackground = ReaderBackground.BEIGE,
     val customBackgroundColor: Long = 0xFFFDF6E3,
     val customTextColor: Long = 0xFF212121,
-    val tapLayout: TapLayout = TapLayout.THIRD
+    val tapGrid: TapGridConfig = TapGridConfig()
 )
 
 private val Context.dataStore by preferencesDataStore(name = "reader_prefs")
@@ -45,7 +78,7 @@ class PreferencesRepository(private val context: Context) {
     private val backgroundKey = stringPreferencesKey("background")
     private val customBackgroundColorKey = longPreferencesKey("custom_background_color")
     private val customTextColorKey = longPreferencesKey("custom_text_color")
-    private val tapLayoutKey = stringPreferencesKey("tap_layout")
+    private val tapGridKey = stringPreferencesKey("tap_grid")
 
     val prefs: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
         ReaderPreferences(
@@ -58,7 +91,7 @@ class PreferencesRepository(private val context: Context) {
             background = ReaderBackground.fromName(prefs[backgroundKey] ?: "BEIGE"),
             customBackgroundColor = prefs[customBackgroundColorKey] ?: 0xFFFDF6E3,
             customTextColor = prefs[customTextColorKey] ?: 0xFF212121,
-            tapLayout = TapLayout.fromName(prefs[tapLayoutKey] ?: "THIRD")
+            tapGrid = TapGridConfig.fromSerialized(prefs[tapGridKey] ?: "")
         )
     }
 
@@ -89,7 +122,7 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setTapLayout(layout: TapLayout) {
-        context.dataStore.edit { it[tapLayoutKey] = layout.name }
+    suspend fun setTapGrid(config: TapGridConfig) {
+        context.dataStore.edit { it[tapGridKey] = config.toSerialized() }
     }
 }
