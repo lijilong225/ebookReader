@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -17,22 +18,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -54,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,11 +68,57 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.novelreader.data.TapLayout
 import com.novelreader.parser.Chapter
-import com.novelreader.ui.theme.DarkBackground
-import com.novelreader.ui.theme.LightBackground
+import com.novelreader.ui.theme.PresetBackgrounds
+import com.novelreader.ui.theme.ReaderBackground
+import com.novelreader.ui.theme.ReaderBackgroundScheme
+import com.novelreader.ui.theme.deriveTextColor
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+enum class TapAction { PREV_PAGE, NEXT_PAGE, TOGGLE_CONTROLS }
+
+fun tapAction(layout: TapLayout, x: Float, width: Float): TapAction {
+    if (width <= 0f) return TapAction.TOGGLE_CONTROLS
+    return when (layout) {
+        TapLayout.THIRD -> when {
+            x < width / 3f -> TapAction.PREV_PAGE
+            x > width * 2f / 3f -> TapAction.NEXT_PAGE
+            else -> TapAction.TOGGLE_CONTROLS
+        }
+        TapLayout.QUARTER -> when {
+            x < width / 4f -> TapAction.PREV_PAGE
+            x > width * 3f / 4f -> TapAction.NEXT_PAGE
+            else -> TapAction.TOGGLE_CONTROLS
+        }
+        TapLayout.SIDES -> if (x < width / 2f) TapAction.PREV_PAGE else TapAction.NEXT_PAGE
+    }
+}
+
+data class ReadingProgressUi(val percent: Float, val label: String)
+
+fun computeTxtProgress(
+    currentChapter: Int,
+    totalChapters: Int,
+    currentParagraph: Int,
+    chapterParagraphs: Int
+): ReadingProgressUi {
+    if (totalChapters <= 0) return ReadingProgressUi(0f, "第 0 / 共 0 章")
+    val chapterFraction = if (chapterParagraphs > 0) {
+        currentParagraph.toFloat() / chapterParagraphs
+    } else {
+        0f
+    }
+    val percent = ((currentChapter + chapterFraction) / totalChapters).coerceIn(0f, 1f)
+    return ReadingProgressUi(percent, "第 ${currentChapter + 1} / 共 $totalChapters 章")
+}
+
+fun computePdfProgress(currentPage: Int, pageCount: Int): ReadingProgressUi {
+    if (pageCount <= 0) return ReadingProgressUi(0f, "第 0 / 总 0 页")
+    val percent = ((currentPage + 1).toFloat() / pageCount).coerceIn(0f, 1f)
+    return ReadingProgressUi(percent, "第 ${currentPage + 1} / 总 $pageCount 页")
+}
 
 @Composable
 fun ReaderRoute(
@@ -87,8 +140,17 @@ fun ReaderRoute(
         }
     }
 
-    val backgroundColor = if (uiState.isDarkReader) DarkBackground else LightBackground
-    val textColor = if (uiState.isDarkReader) Color(0xFFE0E0E0) else Color(0xFF212121)
+    val scheme = remember(uiState.background, uiState.customBackgroundColor, uiState.customTextColor) {
+        if (uiState.background == ReaderBackground.CUSTOM) {
+            ReaderBackgroundScheme(
+                name = "自定义",
+                background = Color(uiState.customBackgroundColor),
+                text = Color(uiState.customTextColor)
+            )
+        } else {
+            PresetBackgrounds[uiState.background] ?: PresetBackgrounds.getValue(ReaderBackground.BEIGE)
+        }
+    }
 
     when (val state = uiState.state) {
         is ReaderState.Loading -> {
@@ -117,16 +179,14 @@ fun ReaderRoute(
                     filePath = content.book.filePath,
                     pageCount = content.pageCount,
                     onBack = onBack,
-                    textColor = textColor,
-                    backgroundColor = backgroundColor
+                    scheme = scheme
                 )
             } else {
                 TextReaderContent(
                     viewModel = vm,
                     uiState = uiState,
                     onBack = onBack,
-                    textColor = textColor,
-                    backgroundColor = backgroundColor
+                    scheme = scheme
                 )
             }
         }
@@ -139,15 +199,18 @@ private fun TextReaderContent(
     viewModel: ReaderViewModel,
     uiState: ReaderUiState,
     onBack: () -> Unit,
-    textColor: Color,
-    backgroundColor: Color
+    scheme: ReaderBackgroundScheme
 ) {
+    val textColor = scheme.text
+    val backgroundColor = scheme.background
     val state = uiState.state as ReaderState.Ready
     val chapters = state.parsed.chapters
     val currentChapter = chapters[uiState.currentChapterIndex]
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showToc by remember { mutableStateOf(false) }
+    var showBackground by remember { mutableStateOf(false) }
+    var showTapLayout by remember { mutableStateOf(false) }
 
     fun goForward() {
         val viewportHeight = listState.layoutInfo.viewportSize.height
@@ -168,16 +231,31 @@ private fun TextReaderContent(
     }
 
     fun handleTap(offset: Offset, width: Int) {
-        when {
-            offset.x < width / 3f -> goBack()
-            offset.x > width * 2f / 3f -> goForward()
-            else -> viewModel.toggleControls()
+        when (tapAction(uiState.tapLayout, offset.x, width.toFloat())) {
+            TapAction.PREV_PAGE -> goBack()
+            TapAction.NEXT_PAGE -> goForward()
+            TapAction.TOGGLE_CONTROLS -> viewModel.toggleControls()
+        }
+    }
+
+    fun toggleDarkBackground() {
+        if (uiState.background == ReaderBackground.NIGHT) {
+            viewModel.setBackground(ReaderBackground.BEIGE)
+        } else {
+            viewModel.setBackground(ReaderBackground.NIGHT)
         }
     }
 
     LaunchedEffect(uiState.currentChapterIndex, uiState.currentParagraphIndex) {
         listState.scrollToItem(uiState.currentParagraphIndex)
     }
+
+    val progress = computeTxtProgress(
+        currentChapter = uiState.currentChapterIndex,
+        totalChapters = chapters.size,
+        currentParagraph = uiState.currentParagraphIndex,
+        chapterParagraphs = currentChapter.paragraphs.size
+    )
 
     Scaffold(
         containerColor = backgroundColor,
@@ -199,17 +277,23 @@ private fun TextReaderContent(
             }
         },
         bottomBar = {
-            if (uiState.showControls) {
-                ReaderBottomBar(
-                    uiState = uiState,
-                    onPrev = { viewModel.prevChapter() },
-                    onNext = { viewModel.nextChapter() },
-                    onFontSizeChange = { viewModel.updateFontSize(it) },
-                    onLineSpacingChange = { viewModel.updateLineSpacing(it) },
-                    onToggleDark = { viewModel.toggleDarkReader() },
-                    onOpenToc = { showToc = true },
-                    onSave = { viewModel.saveProgress() }
-                )
+            Column {
+                if (uiState.showControls) {
+                    ReaderBottomBar(
+                        uiState = uiState,
+                        scheme = scheme,
+                        onPrev = { viewModel.prevChapter() },
+                        onNext = { viewModel.nextChapter() },
+                        onFontSizeChange = { viewModel.updateFontSize(it) },
+                        onLineSpacingChange = { viewModel.updateLineSpacing(it) },
+                        onToggleDark = { toggleDarkBackground() },
+                        onOpenToc = { showToc = true },
+                        onOpenBackground = { showBackground = true },
+                        onOpenTapLayout = { showTapLayout = true },
+                        onSave = { viewModel.saveProgress() }
+                    )
+                }
+                ReaderProgressBar(progress = progress, scheme = scheme)
             }
         }
     ) { padding ->
@@ -265,6 +349,33 @@ private fun TextReaderContent(
             backgroundColor = backgroundColor
         )
     }
+
+    if (showBackground) {
+        BackgroundSheet(
+            uiState = uiState,
+            onSelect = { bg, customBg, customText ->
+                showBackground = false
+                if (bg == ReaderBackground.CUSTOM) {
+                    viewModel.setCustomColors(customBg, customText)
+                }
+                viewModel.setBackground(bg)
+            },
+            onDismiss = { showBackground = false },
+            scheme = scheme
+        )
+    }
+
+    if (showTapLayout) {
+        TapLayoutSheet(
+            currentLayout = uiState.tapLayout,
+            onSelect = { layout ->
+                showTapLayout = false
+                viewModel.setTapLayout(layout)
+            },
+            onDismiss = { showTapLayout = false },
+            scheme = scheme
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -275,10 +386,31 @@ private fun PdfReaderContent(
     filePath: String,
     pageCount: Int,
     onBack: () -> Unit,
-    textColor: Color,
-    backgroundColor: Color
+    scheme: ReaderBackgroundScheme
 ) {
+    val textColor = scheme.text
+    val backgroundColor = scheme.background
     var showToc by remember { mutableStateOf(false) }
+    var showBackground by remember { mutableStateOf(false) }
+    var showTapLayout by remember { mutableStateOf(false) }
+
+    fun handleTap(offset: Offset, width: Int) {
+        when (tapAction(uiState.tapLayout, offset.x, width.toFloat())) {
+            TapAction.PREV_PAGE -> viewModel.prevChapter()
+            TapAction.NEXT_PAGE -> viewModel.nextChapter()
+            TapAction.TOGGLE_CONTROLS -> viewModel.toggleControls()
+        }
+    }
+
+    fun toggleDarkBackground() {
+        if (uiState.background == ReaderBackground.NIGHT) {
+            viewModel.setBackground(ReaderBackground.BEIGE)
+        } else {
+            viewModel.setBackground(ReaderBackground.NIGHT)
+        }
+    }
+
+    val progress = computePdfProgress(uiState.currentPage, pageCount)
 
     Scaffold(
         containerColor = backgroundColor,
@@ -305,17 +437,23 @@ private fun PdfReaderContent(
             }
         },
         bottomBar = {
-            if (uiState.showControls) {
-                ReaderBottomBar(
-                    uiState = uiState,
-                    onPrev = { viewModel.prevChapter() },
-                    onNext = { viewModel.nextChapter() },
-                    onFontSizeChange = { viewModel.updateFontSize(it) },
-                    onLineSpacingChange = { viewModel.updateLineSpacing(it) },
-                    onToggleDark = { viewModel.toggleDarkReader() },
-                    onOpenToc = { showToc = true },
-                    onSave = { viewModel.saveProgress() }
-                )
+            Column {
+                if (uiState.showControls) {
+                    ReaderBottomBar(
+                        uiState = uiState,
+                        scheme = scheme,
+                        onPrev = { viewModel.prevChapter() },
+                        onNext = { viewModel.nextChapter() },
+                        onFontSizeChange = { viewModel.updateFontSize(it) },
+                        onLineSpacingChange = { viewModel.updateLineSpacing(it) },
+                        onToggleDark = { toggleDarkBackground() },
+                        onOpenToc = { showToc = true },
+                        onOpenBackground = { showBackground = true },
+                        onOpenTapLayout = { showTapLayout = true },
+                        onSave = { viewModel.saveProgress() }
+                    )
+                }
+                ReaderProgressBar(progress = progress, scheme = scheme)
             }
         }
     ) { padding ->
@@ -325,27 +463,13 @@ private fun PdfReaderContent(
                 pageIndex = uiState.currentPage,
                 modifier = Modifier.fillMaxSize()
             )
-            Row(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable {
-                            viewModel.prevChapter()
-                            viewModel.setShowControls(true)
-                        }
-                )
-                Spacer(modifier = Modifier.width(1.dp))
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable {
-                            viewModel.nextChapter()
-                            viewModel.setShowControls(true)
-                        }
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { offset -> handleTap(offset, size.width) })
+                    }
+            )
         }
     }
 
@@ -361,6 +485,33 @@ private fun PdfReaderContent(
             onDismiss = { showToc = false },
             textColor = textColor,
             backgroundColor = backgroundColor
+        )
+    }
+
+    if (showBackground) {
+        BackgroundSheet(
+            uiState = uiState,
+            onSelect = { bg, customBg, customText ->
+                showBackground = false
+                if (bg == ReaderBackground.CUSTOM) {
+                    viewModel.setCustomColors(customBg, customText)
+                }
+                viewModel.setBackground(bg)
+            },
+            onDismiss = { showBackground = false },
+            scheme = scheme
+        )
+    }
+
+    if (showTapLayout) {
+        TapLayoutSheet(
+            currentLayout = uiState.tapLayout,
+            onSelect = { layout ->
+                showTapLayout = false
+                viewModel.setTapLayout(layout)
+            },
+            onDismiss = { showTapLayout = false },
+            scheme = scheme
         )
     }
 }
@@ -407,6 +558,207 @@ private fun TocSheet(
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ReaderProgressBar(
+    progress: ReadingProgressUi,
+    scheme: ReaderBackgroundScheme
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(scheme.background)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        LinearProgressIndicator(
+            progress = { progress.percent },
+            color = scheme.text.copy(alpha = 0.7f),
+            trackColor = scheme.text.copy(alpha = 0.15f),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = progress.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.text.copy(alpha = 0.8f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackgroundSheet(
+    uiState: ReaderUiState,
+    onSelect: (ReaderBackground, Long, Long) -> Unit,
+    onDismiss: () -> Unit,
+    scheme: ReaderBackgroundScheme
+) {
+    var showCustom by remember { mutableStateOf(false) }
+    var hue by remember { mutableStateOf(0f) }
+    var value by remember { mutableStateOf(0.92f) }
+    val customBg = Color.hsv(hue, saturation = 0.35f, value = value)
+    val customText = deriveTextColor(customBg)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.background) {
+        Text(
+            text = "阅读背景",
+            style = MaterialTheme.typography.titleMedium,
+            color = scheme.text,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            PresetBackgrounds.forEach { (bg, bgScheme) ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        showCustom = false
+                        onSelect(bg, 0L, 0L)
+                    }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(bgScheme.background, CircleShape)
+                            .border(
+                                width = if (uiState.background == bg && !showCustom) 3.dp else 1.dp,
+                                color = if (uiState.background == bg && !showCustom) scheme.text else scheme.text.copy(alpha = 0.3f),
+                                shape = CircleShape
+                            )
+                    )
+                    Text(
+                        text = bgScheme.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.text.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showCustom = !showCustom }
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(if (uiState.background == ReaderBackground.CUSTOM) Color(uiState.customBackgroundColor) else customBg, CircleShape)
+                    .border(1.dp, scheme.text.copy(alpha = 0.3f), CircleShape)
+            )
+            Text(
+                text = "自定义背景色",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.text,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+        }
+        if (showCustom) {
+            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "色调",
+                        color = scheme.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.width(40.dp)
+                    )
+                    Slider(
+                        value = hue,
+                        onValueChange = { hue = it },
+                        valueRange = 0f..360f,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "亮度",
+                        color = scheme.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.width(40.dp)
+                    )
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it },
+                        valueRange = 0.15f..1f,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(customBg, CircleShape)
+                            .border(1.dp, scheme.text.copy(alpha = 0.4f), CircleShape)
+                    )
+                    Text(
+                        text = "文字色预览",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = customText,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            onSelect(
+                                ReaderBackground.CUSTOM,
+                                customBg.toArgb().toLong() and 0xFFFFFFFF,
+                                customText.toArgb().toLong() and 0xFFFFFFFF
+                            )
+                        }
+                    ) {
+                        Text("应用")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TapLayoutSheet(
+    currentLayout: TapLayout,
+    onSelect: (TapLayout) -> Unit,
+    onDismiss: () -> Unit,
+    scheme: ReaderBackgroundScheme
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = scheme.background) {
+        Text(
+            text = "翻页触摸区域",
+            style = MaterialTheme.typography.titleMedium,
+            color = scheme.text,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+        )
+        TapLayout.entries.forEach { layout ->
+            Text(
+                text = layout.label + if (layout == currentLayout) "（当前）" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (layout == currentLayout) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    scheme.text
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(layout) }
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            )
         }
     }
 }
@@ -487,15 +839,19 @@ private fun renderPdfPage(filePath: String, pageIndex: Int): android.graphics.Bi
 @Composable
 private fun ReaderBottomBar(
     uiState: ReaderUiState,
+    scheme: ReaderBackgroundScheme,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
     onLineSpacingChange: (Float) -> Unit,
     onToggleDark: () -> Unit,
     onOpenToc: () -> Unit,
+    onOpenBackground: () -> Unit,
+    onOpenTapLayout: () -> Unit,
     onSave: () -> Unit
 ) {
-    val surfaceColor = if (uiState.isDarkReader) Color(0xFF2D2D2D) else Color.White
+    val surfaceColor = scheme.background
+    val iconTint = scheme.text
     Column(modifier = Modifier.background(surfaceColor).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -506,28 +862,42 @@ private fun ReaderBottomBar(
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = "上一章/页",
-                    tint = if (uiState.isDarkReader) Color.White else Color.Black
+                    tint = iconTint
                 )
             }
             IconButton(onClick = onToggleDark) {
                 Icon(
                     Icons.Filled.BrightnessHigh,
                     contentDescription = "切换亮暗",
-                    tint = if (uiState.isDarkReader) Color.White else Color.Black
+                    tint = iconTint
+                )
+            }
+            IconButton(onClick = onOpenBackground) {
+                Icon(
+                    Icons.Filled.ColorLens,
+                    contentDescription = "阅读背景",
+                    tint = iconTint
+                )
+            }
+            IconButton(onClick = onOpenTapLayout) {
+                Icon(
+                    Icons.Filled.TouchApp,
+                    contentDescription = "翻页触摸区域",
+                    tint = iconTint
                 )
             }
             IconButton(onClick = onOpenToc) {
                 Icon(
                     Icons.AutoMirrored.Filled.List,
                     contentDescription = "目录",
-                    tint = if (uiState.isDarkReader) Color.White else Color.Black
+                    tint = iconTint
                 )
             }
             IconButton(onClick = onNext) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = "下一章/页",
-                    tint = if (uiState.isDarkReader) Color.White else Color.Black
+                    tint = iconTint
                 )
             }
         }
@@ -535,7 +905,7 @@ private fun ReaderBottomBar(
             Icon(
                 Icons.Filled.FormatSize,
                 contentDescription = "字号",
-                tint = if (uiState.isDarkReader) Color.White else Color.Black
+                tint = iconTint
             )
             Slider(
                 value = uiState.fontSize,
@@ -547,7 +917,7 @@ private fun ReaderBottomBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "行距",
-                color = if (uiState.isDarkReader) Color.White else Color.Black,
+                color = iconTint,
                 style = MaterialTheme.typography.bodySmall
             )
             Slider(

@@ -9,8 +9,10 @@ import com.novelreader.data.BookRepository
 import com.novelreader.data.PreferencesRepository
 import com.novelreader.data.ProgressRepository
 import com.novelreader.data.ReadingProgress
+import com.novelreader.data.TapLayout
 import com.novelreader.parser.Chapter
 import com.novelreader.parser.ParserRegistry
+import com.novelreader.ui.theme.ReaderBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +43,11 @@ data class ReaderUiState(
     val fontSize: Float = 18f,
     val lineSpacing: Float = 1.5f,
     val showControls: Boolean = false,
-    val isDarkReader: Boolean = false
+    val isDarkReader: Boolean = false,
+    val background: ReaderBackground = ReaderBackground.BEIGE,
+    val customBackgroundColor: Long = 0xFFFDF6E3,
+    val customTextColor: Long = 0xFF212121,
+    val tapLayout: TapLayout = TapLayout.THIRD
 )
 
 class ReaderViewModel(
@@ -65,7 +71,11 @@ class ReaderViewModel(
             _uiState.value = _uiState.value.copy(
                 fontSize = prefs.fontSize,
                 lineSpacing = prefs.lineSpacing,
-                isDarkReader = prefs.isDarkReader
+                isDarkReader = prefs.isDarkReader,
+                background = prefs.background,
+                customBackgroundColor = prefs.customBackgroundColor,
+                customTextColor = prefs.customTextColor,
+                tapLayout = prefs.tapLayout
             )
             loadBook()
         }
@@ -97,7 +107,12 @@ class ReaderViewModel(
                             currentChapterIndex = initialPage,
                             currentPage = initialPage,
                             fontSize = _uiState.value.fontSize,
-                            lineSpacing = _uiState.value.lineSpacing
+                            lineSpacing = _uiState.value.lineSpacing,
+                            isDarkReader = _uiState.value.isDarkReader,
+                            background = _uiState.value.background,
+                            customBackgroundColor = _uiState.value.customBackgroundColor,
+                            customTextColor = _uiState.value.customTextColor,
+                            tapLayout = _uiState.value.tapLayout
                         )
                     }
                     else -> {
@@ -112,7 +127,12 @@ class ReaderViewModel(
                             currentChapterIndex = initialChapter.coerceIn(0, parsed.chapters.lastIndex),
                             currentParagraphIndex = initialParagraph,
                             fontSize = _uiState.value.fontSize,
-                            lineSpacing = _uiState.value.lineSpacing
+                            lineSpacing = _uiState.value.lineSpacing,
+                            isDarkReader = _uiState.value.isDarkReader,
+                            background = _uiState.value.background,
+                            customBackgroundColor = _uiState.value.customBackgroundColor,
+                            customTextColor = _uiState.value.customTextColor,
+                            tapLayout = _uiState.value.tapLayout
                         )
                     }
                 }
@@ -208,6 +228,24 @@ class ReaderViewModel(
         val dark = !_uiState.value.isDarkReader
         _uiState.value = _uiState.value.copy(isDarkReader = dark)
         viewModelScope.launch { prefsRepo.setDarkReader(dark) }
+    }
+
+    fun setBackground(background: ReaderBackground) {
+        _uiState.value = _uiState.value.copy(background = background)
+        viewModelScope.launch { prefsRepo.setBackground(background) }
+    }
+
+    fun setCustomColors(background: Long, text: Long) {
+        _uiState.value = _uiState.value.copy(
+            customBackgroundColor = background,
+            customTextColor = text
+        )
+        viewModelScope.launch { prefsRepo.setCustomColors(background, text) }
+    }
+
+    fun setTapLayout(layout: TapLayout) {
+        _uiState.value = _uiState.value.copy(tapLayout = layout)
+        viewModelScope.launch { prefsRepo.setTapLayout(layout) }
     }
 
     fun saveProgress() {
